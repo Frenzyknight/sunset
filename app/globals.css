@@ -740,27 +740,23 @@ button {
   text-transform: inherit;
 }
 
-/* ───────────────────────── Voice toggle ───────────────────────── */
+/* ───────────────────────── Sound dock ───────────────────────── */
 
-.voice-btn {
+.dock {
   position: fixed;
   left: 50%;
   bottom: calc(env(safe-area-inset-bottom) + 18px);
   z-index: 40;
   display: flex;
   align-items: center;
-  gap: 10px;
   height: 44px;
-  padding: 0 18px 0 15px;
+  padding: 0 4px;
   translate: -50% 0;
   border: 1px solid color-mix(in srgb, var(--ink) 25%, transparent);
   border-radius: 999px;
   background: color-mix(in srgb, var(--mid) 40%, transparent);
   backdrop-filter: blur(14px) saturate(1.4);
   -webkit-backdrop-filter: blur(14px) saturate(1.4);
-  font: 500 11px var(--mono);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
   animation: rise 1s var(--ease-out) 0.6s both;
 }
 
@@ -768,6 +764,62 @@ button {
   from {
     opacity: 0;
     translate: -50% 30px;
+  }
+}
+
+.dock-btn {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 36px;
+  padding: 0 14px 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  font: 500 11px var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.55;
+  transition: opacity 0.4s;
+}
+
+.dock-btn.on {
+  opacity: 1;
+}
+
+.dock-divider {
+  width: 1px;
+  height: 18px;
+  background: color-mix(in srgb, var(--ink) 25%, transparent);
+}
+
+.disc {
+  position: relative;
+  width: 13px;
+  height: 13px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  animation: spin 2.4s linear infinite paused;
+}
+
+.disc::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 1px;
+  width: 1.5px;
+  height: 4px;
+  translate: -50% 0;
+  background: currentColor;
+}
+
+.dock-btn.on .disc {
+  animation-play-state: running;
+}
+
+@keyframes spin {
+  to {
+    rotate: 360deg;
   }
 }
 
@@ -787,11 +839,11 @@ button {
   transition: transform 0.4s var(--ease-out);
 }
 
-.voice-btn.on .bars i {
+.dock-btn.on .bars i {
   transform: scaleY(0.4);
 }
 
-.voice-btn.talking .bars i {
+.dock-btn.talking .bars i {
   animation: eq 0.8s ease-in-out infinite alternate;
   animation-delay: calc(var(--i) * -0.17s);
 }

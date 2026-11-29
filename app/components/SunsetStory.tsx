@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { CHAPTERS, NARRATOR, type Chapter, type Sky } from "../content";
+import { SoundEngine } from "../lib/sound";
 
 type Clips = Record<string, string>;
 type Vars = CSSProperties & Record<`--${string}`, string | number>;
@@ -56,6 +57,7 @@ export default function SunsetStory() {
   const [loaded, setLoaded] = useState(0);
   const [entered, setEntered] = useState(false);
   const [voice, setVoice] = useState(false);
+  const [music, setMusic] = useState(false);
   const [active, setActive] = useState(0);
   const [playing, setPlaying] = useState<number | null>(null);
   const [clips, setClips] = useState<Clips>({});
@@ -63,6 +65,7 @@ export default function SunsetStory() {
 
   const clockRef = useRef<HTMLSpanElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
+  const engineRef = useRef<SoundEngine | null>(null);
   const requested = useRef(-1);
   const playToken = useRef(0);
 
@@ -187,6 +190,7 @@ export default function SunsetStory() {
         audio.pause();
         return;
       }
+      engineRef.current?.attachVoice(audio);
       if (audio.getAttribute("src") !== url) audio.src = url;
       audio.currentTime = 0;
       const token = ++playToken.current;
@@ -224,10 +228,53 @@ export default function SunsetStory() {
     };
   }, [playing]);
 
-  const enter = (withVoice: boolean) => {
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    if (music) engine.startMusic();
+    else engine.stopMusic();
+  }, [music]);
+
+  useEffect(() => {
+    engineRef.current?.setMood(active / (CHAPTERS.length - 1));
+  }, [active]);
+
+  // Let the audio hardware sleep when nothing is meant to be heard.
+  useEffect(() => {
+    if (voice || music) return;
+    const t = setTimeout(() => engineRef.current?.suspend(), 2000);
+    return () => clearTimeout(t);
+  }, [voice, music]);
+
+  useEffect(() => {
+    const onVisibility = () => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      if (document.hidden) {
+        audioRef.current?.pause();
+        engine.suspend();
+      } else if (voice || music) {
+        engine.resume();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [voice, music]);
+
+  /** Must run inside a tap/click so the AudioContext may start. */
+  const wakeAudio = () => {
+    engineRef.current ??= new SoundEngine();
+    engineRef.current.resume();
+  };
+
+  const enter = (withSound: boolean) => {
     setEntered(true);
-    setVoice(withVoice);
-    if (withVoice) play(active);
+    setVoice(withSound);
+    setMusic(withSound);
+    if (withSound) {
+      wakeAudio();
+      play(active);
+    }
   };
 
   const toggleVoice = () => {
@@ -236,12 +283,19 @@ export default function SunsetStory() {
       requested.current = -1;
       audioRef.current?.pause();
     } else {
+      wakeAudio();
       setVoice(true);
       play(active);
     }
   };
 
+  const toggleMusic = () => {
+    if (!music) wakeAudio();
+    setMusic(!music);
+  };
+
   const hear = (idx: number) => {
+    wakeAudio();
     setVoice(true);
     play(idx);
   };
@@ -437,19 +491,33 @@ export default function SunsetStory() {
       </main>
 
       {entered && (
-        <button
-          type="button"
-          className={`voice-btn ${voice ? "on" : ""} ${playing !== null ? "talking" : ""}`}
-          onClick={toggleVoice}
-          aria-pressed={voice}
-        >
-          <span className="bars" aria-hidden>
-            {[0, 1, 2, 3, 4].map((i) => (
-              <i key={i} style={{ "--i": i } as Vars} />
-            ))}
-          </span>
-          {voice ? "Voice on" : "Voice off"}
-        </button>
+        <div className="dock">
+          <button
+            type="button"
+            className={`dock-btn ${voice ? "on" : ""} ${playing !== null ? "talking" : ""}`}
+            onClick={toggleVoice}
+            aria-pressed={voice}
+            aria-label="Narration"
+          >
+            <span className="bars" aria-hidden>
+              {[0, 1, 2, 3, 4].map((i) => (
+                <i key={i} style={{ "--i": i } as Vars} />
+              ))}
+            </span>
+            Voice
+          </button>
+          <span className="dock-divider" aria-hidden />
+          <button
+            type="button"
+            className={`dock-btn ${music ? "on" : ""}`}
+            onClick={toggleMusic}
+            aria-pressed={music}
+            aria-label="Background music"
+          >
+            <span className="disc" aria-hidden />
+            Music
+          </button>
+        </div>
       )}
 
       <div className={`splash ${ready ? "is-ready" : ""} ${entered ? "is-gone" : ""}`} style={{ "--load": loaded / 100 } as Vars}>
@@ -478,17 +546,17 @@ export default function SunsetStory() {
                   <i />
                   <i />
                 </span>
-                Enter with voice
+                Enter with sound
               </button>
               <button type="button" className="btn btn-ghost" onClick={() => enter(false)} tabIndex={ready ? 0 : -1}>
                 Enter quietly
               </button>
               <p className="splash-hint">
                 {hasVoice ? (
-                  "Headphones on · about 30 seconds"
+                  "Voice + music · headphones on"
                 ) : (
                   <>
-                    No narration recorded yet · <Link href="/record">Record it →</Link>
+                    Music only for now · <Link href="/record">Record the narration →</Link>
                   </>
                 )}
               </p>
@@ -501,9 +569,18 @@ export default function SunsetStory() {
         ref={audioRef}
         preload="auto"
         playsInline
-        onPlaying={() => setPlaying(requested.current)}
-        onPause={() => setPlaying(null)}
-        onEnded={() => setPlaying(null)}
+        onPlaying={() => {
+          setPlaying(requested.current);
+          engineRef.current?.duck(true);
+        }}
+        onPause={() => {
+          setPlaying(null);
+          engineRef.current?.duck(false);
+        }}
+        onEnded={() => {
+          setPlaying(null);
+          engineRef.current?.duck(false);
+        }}
       />
     </>
   );
