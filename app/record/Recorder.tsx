@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { CHAPTERS } from "../content";
-import { SoundEngine } from "../lib/sound";
 
 type Clips = Record<string, string>;
 type Take = { blob: Blob; url: string; type: string };
@@ -30,7 +29,7 @@ export default function Recorder() {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [insecure, setInsecure] = useState(false);
-  const [previewing, setPreviewing] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -39,8 +38,6 @@ export default function Recorder() {
   const timerRef = useRef<HTMLSpanElement | null>(null);
   const loopRef = useRef(0);
   const urlsRef = useRef<string[]>([]);
-  const engineRef = useRef<SoundEngine | null>(null);
-  const previewRef = useRef<HTMLAudioElement>(null);
 
   useEffect(() => {
     const urls = urlsRef.current;
@@ -56,7 +53,6 @@ export default function Recorder() {
       recorderRef.current?.stop();
       streamRef.current?.getTracks().forEach((track) => track.stop());
       audioCtxRef.current?.close();
-      engineRef.current?.ctx.close();
       urls.forEach((u) => URL.revokeObjectURL(u));
     };
   }, []);
@@ -129,6 +125,7 @@ export default function Recorder() {
     if (!take) return;
     setBusy(id);
     setError(null);
+    setNotice(null);
     try {
       const res = await fetch(`/api/voice/${id}`, {
         method: "POST",
@@ -138,6 +135,7 @@ export default function Recorder() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Could not save the recording.");
       setClips(data.clips);
+      if (data.warning) setNotice(data.warning);
       setTakes((t) => {
         const next = { ...t };
         delete next[id];
@@ -148,20 +146,6 @@ export default function Recorder() {
     } finally {
       setBusy(null);
     }
-  };
-
-  const preview = (id: string, url: string) => {
-    const el = previewRef.current;
-    if (!el) return;
-    if (previewing === id) {
-      el.pause();
-      return;
-    }
-    engineRef.current ??= new SoundEngine();
-    engineRef.current.resume();
-    engineRef.current.attachVoice(el);
-    el.src = url;
-    el.play().then(() => setPreviewing(id)).catch(() => setPreviewing(null));
   };
 
   const discard = (id: string) =>
@@ -190,9 +174,9 @@ export default function Recorder() {
         then save. Files are written to <code>public/audio/</code>.
       </p>
       <p className="rec-intro">
-        The site plays your takes through a narrator chain: warmth, presence, compression, a little room, and a
-        slightly lower, slower read. For the best result, stay a hand&apos;s width from the mic and speak calmly. Use{" "}
-        <b>Narrator</b> to hear the processed version.
+        Saving runs your take through a narrator chain: warmth, presence, compression, a little room, and a
+        slightly lower, slower read. The player under a saved line is the narrated version. For the best result,
+        stay a hand&apos;s width from the mic and speak calmly.
       </p>
 
       {insecure && (
@@ -202,6 +186,7 @@ export default function Recorder() {
         </p>
       )}
       {error && <p className="rec-alert">{error}</p>}
+      {notice && <p className="rec-alert">{notice}</p>}
 
       <ol className="rec-list">
         {CHAPTERS.map((c, i) => {
@@ -216,7 +201,7 @@ export default function Recorder() {
                   {label(i)}
                 </span>
                 <span className={`rec-status ${saved ? "saved" : ""}`}>
-                  {take ? "Unsaved take" : saved ? "● Saved" : "○ Not recorded"}
+                  {take ? "Unsaved take" : saved ? "● Narrated" : "○ Not recorded"}
                 </span>
               </div>
 
@@ -262,18 +247,12 @@ export default function Recorder() {
                     </button>
                   </>
                 )}
-                {!isRec && (take || saved) && (
-                  <button type="button" className="rec-btn" onClick={() => preview(c.id, take?.url ?? saved)}>
-                    {previewing === c.id ? "■ Stop" : "▶ Narrator"}
-                  </button>
-                )}
                 {!isRec && (take || saved) && <audio controls src={take?.url ?? saved} preload="metadata" />}
               </div>
             </li>
           );
         })}
       </ol>
-      <audio ref={previewRef} onPause={() => setPreviewing(null)} onEnded={() => setPreviewing(null)} />
     </main>
   );
 }

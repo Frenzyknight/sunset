@@ -1,22 +1,9 @@
 /**
- * Everything audible on the site: the narrator voice chain and a generative
- * ambient score. Construct only inside a user gesture (tap/click) so the
+ * Generative ambient score. The narration is pre-processed with ffmpeg
+ * (scripts/narrate.ts) and plays through a plain <audio> element, which stays
+ * glitch-free on phones. Construct only inside a user gesture so the
  * AudioContext is allowed to start, especially on iOS.
  */
-
-export const NARRATOR_FX = {
-  /** Below 1 slows the read and lowers the pitch with it. */
-  rate: 0.95,
-  highpass: 85,
-  warmth: { freq: 160, gain: 4.5 },
-  boxiness: { freq: 380, gain: -3, q: 1.1 },
-  presence: { freq: 3200, gain: 3, q: 0.9 },
-  sibilance: { freq: 6800, gain: -4, q: 2.5 },
-  air: { freq: 11000, gain: 2 },
-  compressor: { threshold: -26, knee: 8, ratio: 4, attack: 0.004, release: 0.22 },
-  makeup: 1.4,
-  room: 0.12,
-};
 
 const MUSIC_LEVEL = 0.6;
 const DUCKED = 0.35;
@@ -33,10 +20,10 @@ const CHIMES = [74, 76, 78, 81, 83, 86];
 
 const midiHz = (m: number) => 440 * 2 ** ((m - 69) / 12);
 
-function impulse(ctx: BaseAudioContext, seconds: number, decay: number, tone: number) {
+function impulse(ctx: BaseAudioContext, seconds: number, decay: number, tone: number, channels: number) {
   const length = Math.floor(ctx.sampleRate * seconds);
-  const buffer = ctx.createBuffer(2, length, ctx.sampleRate);
-  for (let ch = 0; ch < 2; ch++) {
+  const buffer = ctx.createBuffer(channels, length, ctx.sampleRate);
+  for (let ch = 0; ch < channels; ch++) {
     const data = buffer.getChannelData(ch);
     let last = 0;
     for (let i = 0; i < length; i++) {
@@ -71,8 +58,6 @@ export class SoundEngine {
   private musicOut: GainNode;
   private duckGain: GainNode;
   private music: Music | null = null;
-  private voiceIn: GainNode | null = null;
-  private voices = new WeakSet<HTMLMediaElement>();
   private chordTimer = 0;
   private chimeTimer = 0;
   private chordIndex = 0;
@@ -104,53 +89,6 @@ export class SoundEngine {
 
   suspend() {
     return this.ctx.suspend();
-  }
-
-  // ───────────── Voice ─────────────
-
-  /** Routes an <audio> element through the narrator chain. Safe to call repeatedly. */
-  attachVoice(el: HTMLMediaElement) {
-    if (this.voices.has(el)) return;
-    this.voices.add(el);
-    el.preservesPitch = false;
-    (el as HTMLMediaElement & { webkitPreservesPitch?: boolean }).webkitPreservesPitch = false;
-    el.defaultPlaybackRate = NARRATOR_FX.rate;
-    el.playbackRate = NARRATOR_FX.rate;
-    this.ctx.createMediaElementSource(el).connect(this.voiceInput());
-  }
-
-  private voiceInput() {
-    if (this.voiceIn) return this.voiceIn;
-    const { ctx } = this;
-    const fx = NARRATOR_FX;
-
-    const input = ctx.createGain();
-    const chain = [
-      this.filter("highpass", fx.highpass, 0, 0.7),
-      this.filter("lowshelf", fx.warmth.freq, fx.warmth.gain),
-      this.filter("peaking", fx.boxiness.freq, fx.boxiness.gain, fx.boxiness.q),
-      this.filter("peaking", fx.presence.freq, fx.presence.gain, fx.presence.q),
-      this.filter("peaking", fx.sibilance.freq, fx.sibilance.gain, fx.sibilance.q),
-      this.filter("highshelf", fx.air.freq, fx.air.gain),
-    ];
-    const comp = ctx.createDynamicsCompressor();
-    comp.threshold.value = fx.compressor.threshold;
-    comp.knee.value = fx.compressor.knee;
-    comp.ratio.value = fx.compressor.ratio;
-    comp.attack.value = fx.compressor.attack;
-    comp.release.value = fx.compressor.release;
-    const makeup = this.gain(fx.makeup, this.master);
-
-    [input, ...chain, comp, makeup].reduce((a, b) => (a.connect(b), b));
-
-    const predelay = ctx.createDelay(0.1);
-    predelay.delayTime.value = 0.02;
-    const room = ctx.createConvolver();
-    room.buffer = impulse(ctx, 1.2, 3.5, 0.35);
-    makeup.connect(predelay).connect(room).connect(this.gain(fx.room, this.master));
-
-    this.voiceIn = input;
-    return input;
   }
 
   /** Lowers the music while the narrator speaks. */
@@ -192,7 +130,7 @@ export class SoundEngine {
     const bus = this.gain(1, this.duckGain);
 
     const reverb = ctx.createConvolver();
-    reverb.buffer = impulse(ctx, 5, 2.2, 0.25);
+    reverb.buffer = impulse(ctx, 3, 2.4, 0.25, 1);
     const reverbSend = this.gain(1, reverb);
     reverb.connect(this.gain(0.6, bus));
 
@@ -227,9 +165,8 @@ export class SoundEngine {
     const release = 5;
 
     const voices: [OscillatorType, number, number][] = [
-      ["sawtooth", -7, 0.18],
-      ["sawtooth", 7, 0.18],
-      ["triangle", 0, 0.35],
+      ["sawtooth", -6, 0.28],
+      ["triangle", 6, 0.4],
     ];
     const tones = [...notes.map((n) => [n, voices] as const), [notes[0] - 12, [["sine", 0, 0.6]]] as const];
 

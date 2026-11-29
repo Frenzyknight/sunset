@@ -1,7 +1,8 @@
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { VOICE_IDS } from "@/app/content";
-import { AUDIO_DIR, AUDIO_EXTS, extForMime, listClips } from "../clips";
+import { narrate, OUT_DIR, RAW_DIR } from "@/scripts/narrate";
+import { AUDIO_EXTS, extForMime, listClips } from "../clips";
 
 const MAX_BYTES = 10 * 1024 * 1024;
 
@@ -18,9 +19,9 @@ function guard(id: string) {
   return null;
 }
 
-async function removeExisting(id: string) {
+async function removeExisting(dir: string, id: string) {
   await Promise.all(
-    AUDIO_EXTS.map((ext) => rm(path.join(/*turbopackIgnore: true*/ AUDIO_DIR, `${id}.${ext}`), { force: true })),
+    AUDIO_EXTS.map((ext) => rm(path.join(/*turbopackIgnore: true*/ dir, `${id}.${ext}`), { force: true })),
   );
 }
 
@@ -39,11 +40,23 @@ export async function POST(request: Request, ctx: RouteContext<"/api/voice/[id]"
     return Response.json({ error: "Recording is empty or too large." }, { status: 413 });
   }
 
-  await mkdir(AUDIO_DIR, { recursive: true });
-  await removeExisting(id);
-  await writeFile(path.join(/*turbopackIgnore: true*/ AUDIO_DIR, `${id}.${ext}`), data);
+  await Promise.all([mkdir(RAW_DIR, { recursive: true }), mkdir(OUT_DIR, { recursive: true })]);
+  await Promise.all([removeExisting(RAW_DIR, id), removeExisting(OUT_DIR, id)]);
+  const raw = path.join(/*turbopackIgnore: true*/ RAW_DIR, `${id}.${ext}`);
+  await writeFile(raw, data);
 
-  return Response.json({ clips: listClips() });
+  let warning: string | undefined;
+  try {
+    await narrate(raw, path.join(/*turbopackIgnore: true*/ OUT_DIR, `${id}.m4a`));
+  } catch (e) {
+    await copyFile(raw, path.join(/*turbopackIgnore: true*/ OUT_DIR, `${id}.${ext}`));
+    warning =
+      (e as NodeJS.ErrnoException).code === "ENOENT"
+        ? "Saved without narrator processing: ffmpeg isn't installed (brew install ffmpeg)."
+        : `Saved without narrator processing: ${(e as Error).message}`;
+  }
+
+  return Response.json({ clips: listClips(), warning });
 }
 
 export async function DELETE(_request: Request, ctx: RouteContext<"/api/voice/[id]">) {
@@ -51,6 +64,6 @@ export async function DELETE(_request: Request, ctx: RouteContext<"/api/voice/[i
   const denied = guard(id);
   if (denied) return denied;
 
-  await removeExisting(id);
+  await Promise.all([removeExisting(RAW_DIR, id), removeExisting(OUT_DIR, id)]);
   return Response.json({ clips: listClips() });
 }

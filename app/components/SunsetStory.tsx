@@ -35,6 +35,27 @@ const getSection = (i: number) => document.querySelector<HTMLElement>(`[data-cha
 const fmtMinutes = (mins: number) =>
   `${String(Math.floor(mins / 60)).padStart(2, "0")}:${String(Math.floor(mins % 60)).padStart(2, "0")}`;
 
+/** A tiny silent WAV, played inside the first tap so iOS lets the narration start later on scroll. */
+function silentWav() {
+  const samples = 800;
+  const view = new DataView(new ArrayBuffer(44 + samples));
+  const tag = (at: number, s: string) => [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
+  tag(0, "RIFF");
+  view.setUint32(4, 36 + samples, true);
+  tag(8, "WAVEfmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, 8000, true);
+  view.setUint32(28, 8000, true);
+  view.setUint16(32, 1, true);
+  view.setUint16(34, 8, true);
+  tag(36, "data");
+  view.setUint32(40, samples, true);
+  new Uint8Array(view.buffer, 44).fill(128);
+  return URL.createObjectURL(new Blob([view.buffer], { type: "audio/wav" }));
+}
+
 function Words({ text }: { text: string }) {
   const words = text.split(" ");
   return words.map((w, i) => (
@@ -68,6 +89,7 @@ export default function SunsetStory() {
   const engineRef = useRef<SoundEngine | null>(null);
   const requested = useRef(-1);
   const playToken = useRef(0);
+  const primed = useRef(false);
 
   const ready = loaded >= 100;
   const hasVoice = Object.keys(clips).length > 0;
@@ -190,7 +212,6 @@ export default function SunsetStory() {
         audio.pause();
         return;
       }
-      engineRef.current?.attachVoice(audio);
       if (audio.getAttribute("src") !== url) audio.src = url;
       audio.currentTime = 0;
       const token = ++playToken.current;
@@ -265,6 +286,12 @@ export default function SunsetStory() {
   const wakeAudio = () => {
     engineRef.current ??= new SoundEngine();
     engineRef.current.resume();
+    const audio = audioRef.current;
+    if (audio && !primed.current) {
+      primed.current = true;
+      audio.src = silentWav();
+      audio.play().catch(() => {});
+    }
   };
 
   const enter = (withSound: boolean) => {
@@ -569,7 +596,8 @@ export default function SunsetStory() {
         ref={audioRef}
         preload="auto"
         playsInline
-        onPlaying={() => {
+        onPlaying={(e) => {
+          if (e.currentTarget.src.startsWith("blob:")) return;
           setPlaying(requested.current);
           engineRef.current?.duck(true);
         }}
